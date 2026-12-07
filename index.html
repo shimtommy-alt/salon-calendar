@@ -207,7 +207,8 @@
   // ==================================================
 
   // menu：メニュー / exclude・mode：日時変更のとき（変更する予約の行番号と、変更の種類）
-  const CONFIG = { menu: '', exclude: '', mode: '', dataUrl: DATA_URL };
+  // sig：日時変更のときの、行番号の印（ボットが URL に付ける。空き状況の窓口に、そのまま渡す。2026-12-07）
+  const CONFIG = { menu: '', exclude: '', sig: '', mode: '', dataUrl: DATA_URL };
   let current = null;   // 今表示している週のデータ
   let sending = false;  // 送信中（連打を防ぐ）
 
@@ -554,6 +555,7 @@
     const params = new URLSearchParams(window.location.search);
     CONFIG.menu = params.get('menu') || '';
     CONFIG.exclude = params.get('exclude') || '';
+    CONFIG.sig = params.get('sig') || '';
     CONFIG.mode = params.get('mode') || '';
 
     // 日時変更のときは、メニューは変更の対象ではないので「メニューを選び直す」を出さない
@@ -565,8 +567,12 @@
     }
   }
 
+  // 空き状況を受け取る
+  // 日時変更のときは、行番号の印（sig）も渡す（2026-12-07。印がないと、窓口は、変更するご予約自身の時間も「埋まっている」に数える：liff.gs）
   function requestAll() {
-    return fetchData({ action: 'all', menu: CONFIG.menu, exclude: CONFIG.exclude, mode: CONFIG.mode });
+    const params = { action: 'all', menu: CONFIG.menu, exclude: CONFIG.exclude, mode: CONFIG.mode };
+    if (CONFIG.exclude && CONFIG.sig) params.sig = CONFIG.sig;
+    return fetchData(params);
   }
 
   // カレンダーを始める
@@ -912,6 +918,7 @@
   function openProxyCalendar(menuText) {
     CONFIG.menu = menuText;
     CONFIG.exclude = '';
+    CONFIG.sig = '';
     CONFIG.mode = 'proxy';
     sending = false;  // 入力画面で送ったときの印を戻す（カレンダーの ○ を押せるように）
 
