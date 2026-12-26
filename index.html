@@ -75,6 +75,7 @@
     width: 100%; height: 100%; border: none; background: none; padding: 0;
     color: var(--green); font-size: 22px; font-weight: bold; font-family: inherit;
   }
+  td.cell button.force { color: #C47F68; font-size: 16px; }   /* 管理者の「× や時間外も選ぶ」のときの、選べる ×（2026-12-27。fix134） */
   td.cell button:disabled { color: #C8C2BC; }
 
   /* 読み込み中の枠 */
@@ -143,6 +144,12 @@
     <button id="btn-first">直近の空き</button>
     <button id="btn-prev">‹ 前の週</button>
     <button id="btn-next">次の週 ›</button>
+  </div>
+  <!-- 管理者のカレンダー（代理予約・管理者の日時変更）だけに出す：空いていない日時も選べる表に切り替える（2026-12-27。fix134） -->
+  <button id="btn-force" class="back-menu" type="button" hidden>× や時間外も選ぶ</button>
+  <div class="note" id="force-note" hidden>
+    ×・営業時間の外・休みの日も選べます。<br>
+    選ぶと、空いていない理由と確認が、LINEのトーク画面に表示されます。
   </div>
   <div class="week-label" id="week-label"></div>
 
@@ -457,9 +464,9 @@
     thead.appendChild(headRow);
     table.appendChild(thead);
 
-    // 本体（時間 × 日付）
+    // 本体（時間 × 日付）。管理者の「× や時間外も選ぶ」のときは、営業時間の外の時刻も行にする（下の getForceTimes）
     const tbody = document.createElement('tbody');
-    data.times.forEach(function(time) {
+    (forceMode ? getForceTimes(data) : data.times).forEach(function(time) {
       const tr = document.createElement('tr');
 
       const timeCell = document.createElement('td');
@@ -471,7 +478,10 @@
         const td = document.createElement('td');
         td.className = 'cell';
 
-        if (day.status !== 'open') {
+        if (day.slots.indexOf(time) === -1 && canForce(day, time)) {
+          if (day.status !== 'open') td.className += ' off';  // 休みの日は、灰色のまま
+          td.appendChild(createSlotLink(day, time, true));    // 空いていないが、お店の判断で選べる → 押せる ×（管理者だけ）
+        } else if (day.status !== 'open') {
           td.className += ' off';                       // 定休日・過ぎた日・受付期間外
         } else if (day.slots.indexOf(time) !== -1) {
           td.appendChild(createSlotLink(day, time));    // 空いている → ○
@@ -491,7 +501,7 @@
     area.appendChild(table);
 
     const hasSlot = data.days.some(function(day) { return day.slots.length > 0; });
-    if (!hasSlot) {
+    if (!hasSlot && !forceMode) {
       const msg = document.createElement('div');
       msg.className = 'message';
       msg.textContent = 'この週は空きがありません。「次の週」か「直近の空き」をお試しください。';
@@ -499,19 +509,69 @@
     }
 
     setButtons(true);
+    if (isAdminMode()) showForceButton();
+  }
+
+  // ===== × や時間外も選ぶ（管理者のカレンダーだけ。2026-12-27。fix134） =====
+  // お電話のご予約などで、お店が「この時間でも受ける」と決めたときのため（ユーザーの依頼「予約が出来ない時間帯でも、予約を入れたい」）
+  // ・「× や時間外も選ぶ」を押すと、営業時間の外の行が増え、×・営業時間の外・休みの日のマスも押せるようになる。もう一度押すと、ふだんの表に戻る
+  // ・マスを押したときに送る文は、○ と同じ。ボットは、書き込まずに、空いていない理由と確認の画面を返す
+  //   （お店の判断でも入れない日時かは、ボットの側でも確かめる：admin.gs の isForcibleTime）
+  // ・お客様のカレンダーには、このボタンを出さない（表も今までどおり）
+  const FORCE_FIRST = 6 * 60;       // 増やす行の、はじめの時刻（6:00。0時からの分）
+  const FORCE_LAST = 23 * 60 + 30;  // 増やす行の、おわりの時刻（23:30）
+  const FORCE_STEP = 30;            // 増やす行の間隔（分）
+  let forceMode = false;            // × や時間外も選べる表にしているか
+
+  // 切り替えのボタンと案内を出す（render から呼ぶ。ボタンの文字は、今の表に合わせる）
+  function showForceButton() {
+    const button = document.getElementById('btn-force');
+    button.hidden = false;
+    button.textContent = forceMode ? 'ふだんの表に戻す' : '× や時間外も選ぶ';
+    button.onclick = function() {
+      forceMode = !forceMode;
+      render(current);
+    };
+    document.getElementById('force-note').hidden = !forceMode;
+  }
+
+  // 「10:00」→ 600（0時からの分）
+  function toMinutes(time) {
+    const parts = time.split(':').map(Number);
+    return parts[0] * 60 + parts[1];
+  }
+
+  // 行にする時刻：ふだんの行に、6:00〜23:30 の30分ごとの時刻を足す（施術の終わりが、夜の12時を過ぎる時刻は出さない）
+  function getForceTimes(data) {
+    const list = data.times.map(toMinutes);
+    for (let t = FORCE_FIRST; t <= FORCE_LAST; t += FORCE_STEP) {
+      if (list.indexOf(t) === -1) list.push(t);
+    }
+    return list
+      .filter(function(t) { return t + data.duration <= 24 * 60; })
+      .sort(function(a, b) { return a - b; })
+      .map(function(t) { return Math.floor(t / 60) + ':' + ('0' + (t % 60)).slice(-2); });
+  }
+
+  // 空いていなくても選べるマスか（過ぎた日・今日の過ぎた時刻・受け付ける日数より先の日は、選べないまま）
+  function canForce(day, time) {
+    if (!forceMode || day.status === 'past' || day.status === 'out') return false;
+    const date = day.date.split('-').map(Number);  // day.date は「2026-11-03」の形
+    return new Date(date[0], date[1] - 1, date[2], 0, toMinutes(time)) > new Date();
   }
 
   // ○ のボタン（タップすると、日時をメッセージとして送って閉じる）
   // 管理者の日時変更（achange）は、どの予約のカレンダーかを、文の最後に「［行番号］」で付ける
   // （ボットが、今選んでいる予約と同じか確かめる。古いカレンダーで、別の予約を変えないように）
-  function createSlotLink(day, time) {
+  // forced：空いていないマスのとき true（管理者の「× や時間外も選ぶ」。文字を × にする。送る文は ○ と同じ）
+  function createSlotLink(day, time, forced) {
     const verb = isChangeMode() ? 'に変更' : 'で予約';
     const mark = (CONFIG.mode === 'achange' && /^\d+$/.test(CONFIG.exclude)) ? '［' + CONFIG.exclude + '］' : '';
     const text = day.month + '月' + day.day + '日（' + day.dayName + '）' + time + verb + '（' + CONFIG.menu + '）' + mark;
     const button = document.createElement('button');
     button.type = 'button';
-    button.textContent = '○';
-    button.className = 'slot';
+    button.textContent = forced ? '×' : '○';
+    button.className = forced ? 'slot force' : 'slot';
     button.addEventListener('click', function() { sendSelection(text); });
     return button;
   }
@@ -573,6 +633,11 @@
     return CONFIG.mode === 'change' || CONFIG.mode === 'achange';
   }
 
+  // 管理者のカレンダーか（proxy：代理予約 / achange：管理者の日時変更。2026-12-27。fix134）
+  function isAdminMode() {
+    return CONFIG.mode === 'proxy' || CONFIG.mode === 'achange';
+  }
+
   // URLから、メニューと（日時変更のときは）変更の情報を読み取る
   function readParams() {
     const params = new URLSearchParams(window.location.search);
@@ -586,7 +651,10 @@
 
     if (isChangeMode()) {
       document.querySelector('h1').textContent = '変更先の日時をお選びください';
-      document.querySelector('.note').textContent = '変更先の日時の ○ をタップすると、その日時に変更されます。';
+      // 管理者の日時変更は、すぐには変わらず、トークに確認の画面が出る（2026-12-26 の fix131 から。文は 2026-12-27 の fix134 で直した）
+      document.querySelector('.note').textContent = CONFIG.mode === 'achange'
+        ? '変更先の日時の ○ をタップすると、トークに変更の確認が表示されます。'
+        : '変更先の日時の ○ をタップすると、その日時に変更されます。';
     }
   }
 
