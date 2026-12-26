@@ -121,6 +121,9 @@
   .menu-item .menu-name { flex: 1; }
   .menu-item .menu-info { font-size: 12px; color: var(--brown-light); white-space: nowrap; }
   .menu-item.off { opacity: 0.45; }   /* 選べる数まで選んだときの、選んでいないメニュー（押せない） */
+
+  /* 管理者のメニューの変更の画面（page=amenu。2026-12-26。fix132）。メニューの一覧と「次へ」は、上の代理予約の入力画面と同じ部品を使う */
+  .amenu-now { font-size: 14px; line-height: 1.6; color: var(--brown-light); margin-bottom: 10px; white-space: pre-line; }   /* 予約の日時と今のメニュー */
 </style>
 </head>
 <body>
@@ -198,6 +201,26 @@
     </div>
 
     <div class="message" id="proxy-message">読み込んでいます…</div>
+  </div>
+
+  <!-- 管理者のメニューの変更の画面（page=amenu で開いたときだけ出す。2026-12-26。fix132） -->
+  <!-- 「選択した予約」の「メニューを変更」から開く。今のメニューにはじめからチェックを入れておき、選んだメニューを送って閉じる -->
+  <div id="amenu-page" hidden>
+    <h1>メニューの変更</h1>
+    <div class="amenu-now" id="amenu-now"></div>
+    <div class="form-note">変更後のメニューを選んで、「次へ」を押してください。今のメニューには、はじめからチェックが入っています。</div>
+
+    <div id="amenu-body" hidden>
+      <div class="menu-field">
+        <span class="label" id="amenu-menu-label">変更後のメニュー</span>
+        <div class="menu-list" id="amenu-menus"></div>
+        <div class="hint" id="amenu-menu-message">メニューを読み込んでいます…</div>
+      </div>
+      <div class="form-error" id="amenu-error"></div>
+      <button id="amenu-send" class="send" type="button" disabled>次へ</button>
+    </div>
+
+    <div class="message" id="amenu-message">読み込んでいます…</div>
   </div>
 
 <script>
@@ -940,12 +963,163 @@
     msg.hidden = false;
   }
 
-  // 開いたページを決める：page=form なら入力画面、page=proxy なら代理予約の入力画面、それ以外はカレンダー
+  // ===== 管理者のメニューの変更の画面（page=amenu。2026-12-26。fix132。ユーザーの依頼「メニュー変更は、この画面から」） =====
+  // 「選択した予約」の「メニューを変更」から開く（ボットの側の admin.gs の createAdminMenuItem・flex.gs の getAdminMenuFormUrl）
+  // ・URL の row（予約一覧の行番号）・current（今のメニュー）・date（予約の日時）を読む。お名前・電話番号は URL にない
+  // ・メニューは、代理予約の入力画面と同じく、開くたびにボットの窓口から受け取る（liff.gs の action=menus）。並べ方・選べる数も同じ
+  // ・今のメニューには、はじめからチェックを入れる（「カットにトリートメントを足す」が、1つ押すだけで済むように：ユーザーが決めた ア）
+  // ・「次へ」で、2行の文（「【メニューの変更】［行番号］」「メニュー：…」）を管理者の発言として送り、画面を閉じる（ウ）
+  //   トークに、ボットのメニューの変更の確認の画面が届く。受け付けるか（管理者モードか・今選んでいる予約か・メニューが今も受付中か）は、
+  //   ボットの側でもう一度確かめて決める（admin.gs の handleAdminMenuFormText）
+
+  const AMENU_TITLE = '【メニューの変更】';  // 送る文の1行目の頭（ボットの側の admin.gs の ADMIN_MENU_FORM_TITLE と同じ）
+  let amenuBoxes = [];                       // メニューのチェックボックス（{ name, box, row }。受け取った順＝「メニュー」シートの順）
+  let amenuMax = 0;                          // 1回に選べるメニューの数（メニューを受け取るまでは 0）
+  let amenuRow = '';                         // 予約一覧の行番号（URL の row）
+
+  function startAdminMenuForm() {
+    document.title = 'メニューの変更';
+    document.getElementById('calendar-page').hidden = true;
+    document.getElementById('amenu-page').hidden = false;
+
+    // メニューを、ボットの窓口から受け取る（LIFFの準備と同時に始める。失敗は下でまとめて扱う）
+    const menusPromise = fetchData({ action: 'menus' });
+    menusPromise.catch(function() {});
+
+    liff.init({ liffId: LIFF_ID })
+      .then(function() {
+        if (!liff.isInClient()) {
+          showAdminMenuMessage('このページは、LINEアプリから開いてください。');
+          return;
+        }
+        // URL の値は、LIFFの準備のあとで読む（開いた直後は、liff.state の中にあることがある：getStartParam）
+        amenuRow = getStartParam('row');
+        const current = getStartParam('current');
+        if (!/^\d+$/.test(amenuRow) || current === '') {
+          showAdminMenuMessage('画面を開けませんでした。LINEのトーク画面から、もう一度「メニューを変更」を押してください。');
+          return;
+        }
+        const date = getStartParam('date');
+        document.getElementById('amenu-now').textContent = (date ? date + ' のご予約\n' : '') + '現在のメニュー：' + current;
+        document.getElementById('amenu-message').hidden = true;
+        document.getElementById('amenu-body').hidden = false;
+        document.getElementById('amenu-send').addEventListener('click', sendAdminMenuForm);
+
+        // メニューが届くまで「次へ」は押せない。受け取れなかったときは、押せないまま理由を出す
+        return menusPromise.then(function(data) { renderAdminMenus(data, current); }).catch(function() {
+          const note = document.getElementById('amenu-menu-message');
+          note.className = 'form-error';
+          note.textContent = 'メニューを読み込めませんでした。閉じて、もう一度開いてください。';
+        });
+      })
+      .catch(function(e) {
+        showAdminMenuMessage('画面を開けませんでした。LINEのトーク画面から開き直してください。（' + (e && e.message) + '）');
+      });
+  }
+
+  // 受け取ったメニューを、チェックボックスにして並べる（代理予約の入力画面の renderProxyMenus と同じ形。文字はすべて textContent で入れる）
+  // 今のメニューには、はじめからチェックを入れる（今は受け付けていないメニューは、一覧にないので入らない）
+  // 受け取れなかった・形がおかしいときは、エラーにする（上で「読み込めませんでした」を出す）
+  function renderAdminMenus(data, current) {
+    const menus = (data && Array.isArray(data.menus) ? data.menus : []).filter(function(m) {
+      return m && typeof m.name === 'string' && m.name !== '' && typeof m.priceLabel === 'string' && typeof m.duration === 'number';
+    });
+    const max = data && typeof data.maxMenuCount === 'number' ? Math.min(data.maxMenuCount, menus.length) : 0;
+    if (menus.length === 0 || max < 1) throw new Error((data && data.error) || 'no menus');
+
+    const now = current.split('、').map(function(name) { return name.trim(); });  // 今のメニュー（ボットは「、」でつないで渡す）
+    const list = document.getElementById('amenu-menus');
+    amenuBoxes = menus.map(function(m) {
+      const row = document.createElement('label');
+      row.className = 'menu-item';
+      const box = document.createElement('input');
+      box.type = 'checkbox';
+      box.checked = now.indexOf(m.name) !== -1;
+      box.addEventListener('change', updateAdminMenuLimit);
+      const name = document.createElement('span');
+      name.className = 'menu-name';
+      name.textContent = m.name;
+      const info = document.createElement('span');
+      info.className = 'menu-info';
+      info.textContent = m.priceLabel + '・約' + m.duration + '分';
+      row.appendChild(box);
+      row.appendChild(name);
+      row.appendChild(info);
+      list.appendChild(row);
+      return { name: m.name, box: box, row: row };
+    });
+    amenuMax = max;
+
+    document.getElementById('amenu-menu-label').textContent = '変更後のメニュー（' + max + 'つまで）';
+    document.getElementById('amenu-menu-message').hidden = true;
+    document.getElementById('amenu-send').disabled = false;
+    updateAdminMenuLimit();  // 今のメニューで選べる数まで埋まっていたら、ほかを押せなくする
+  }
+
+  // 選んでいるメニュー（「メニュー」シートの順）
+  function getAdminCheckedMenus() {
+    return amenuBoxes.filter(function(item) { return item.box.checked; }).map(function(item) { return item.name; });
+  }
+
+  // 選べる数まで選んだら、選んでいないメニューを押せなくする（1つ外すと、また押せる。代理予約の入力画面と同じ）
+  function updateAdminMenuLimit() {
+    const full = getAdminCheckedMenus().length >= amenuMax;
+    amenuBoxes.forEach(function(item) {
+      const off = full && !item.box.checked;
+      item.box.disabled = off;
+      item.row.className = 'menu-item' + (off ? ' off' : '');
+    });
+  }
+
+  // 「次へ」：確かめて、ボットが読み取る形の文（2行）を送り、画面を閉じる（トークに、ボットの確認の画面が届く）
+  // 形：1行目「【メニューの変更】［行番号］」、2行目「メニュー：（メニューを「、」でつなぐ。「メニュー」シートの順）」
+  //   （ボットの側の admin.gs の parseAdminMenuFormText と同じ）
+  // 今と同じメニューのまま送ったときは、ボットが「変更していません」と返す（ここでは止めない）
+  function sendAdminMenuForm() {
+    if (sending || !amenuMax) return;  // 送っている途中・メニューがまだ届いていないときは何もしない
+
+    const menus = getAdminCheckedMenus();
+    let problem = '';
+    if (menus.length === 0) {
+      problem = 'メニューを1つ以上選んでください。';
+    } else if (menus.length > amenuMax) {
+      problem = 'メニューは' + amenuMax + 'つまで選べます。';
+    }
+    document.getElementById('amenu-error').textContent = problem;
+    if (problem) return;
+
+    const button = document.getElementById('amenu-send');
+    sending = true;
+    button.disabled = true;
+
+    const text = AMENU_TITLE + '［' + amenuRow + '］\nメニュー：' + menus.join('、');
+    liff.sendMessages([{ type: 'text', text: text }])
+      .then(function() {
+        liff.closeWindow();
+      })
+      .catch(function() {
+        sending = false;
+        button.disabled = false;
+        alert('送信できませんでした。お手数ですが、もう一度お試しください。');
+      });
+  }
+
+  function showAdminMenuMessage(text) {
+    const msg = document.getElementById('amenu-message');
+    msg.className = 'message error';
+    msg.textContent = text;
+    msg.hidden = false;
+  }
+
+  // 開いたページを決める：page=form なら入力画面、page=proxy なら代理予約の入力画面、
+  // page=amenu なら管理者のメニューの変更の画面（2026-12-26。fix132）、それ以外はカレンダー
   const startPage = getStartParam('page');
   if (startPage === 'form') {
     startForm();
   } else if (startPage === 'proxy') {
     startProxyForm();
+  } else if (startPage === 'amenu') {
+    startAdminMenuForm();
   } else {
     startCalendar();
   }
