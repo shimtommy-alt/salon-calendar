@@ -75,7 +75,9 @@
     width: 100%; height: 100%; border: none; background: none; padding: 0;
     color: var(--green); font-size: 22px; font-weight: bold; font-family: inherit;
   }
-  td.cell button.force { color: #C47F68; font-size: 16px; }   /* 管理者の「× や時間外も選ぶ」のときの、選べる ×（2026-12-27。fix134） */
+  /* 管理者の「× や時間外も選ぶ」のボタンの文字と、押したあとの選べる × は、同じ色にする（2026-12-27。fix134。ボタンの色はユーザーの指定） */
+  #btn-force, td.cell button.force { color: #C47F68; }
+  td.cell button.force { font-size: 16px; }
   td.cell button:disabled { color: #C8C2BC; }
 
   /* 読み込み中の枠 */
