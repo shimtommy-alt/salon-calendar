@@ -653,10 +653,8 @@
 
     if (isChangeMode()) {
       document.querySelector('h1').textContent = '変更先の日時をお選びください';
-      // 管理者の日時変更は、すぐには変わらず、トークに確認の画面が出る（2026-12-26 の fix131 から。文は 2026-12-27 の fix134 で直した）
-      document.querySelector('.note').textContent = CONFIG.mode === 'achange'
-        ? '変更先の日時の ○ をタップすると、トークに変更の確認が表示されます。'
-        : '変更先の日時の ○ をタップすると、その日時に変更されます。';
+      // 日時変更は、すぐには変わらず、トークに確認の画面が出る（管理者は 2026-12-26 の fix131 から、お客様は 2026-12-29 の fix137 から）
+      document.querySelector('.note').textContent = '変更先の日時の ○ をタップすると、トークに変更の確認が表示されます。';
     }
   }
 
