@@ -652,9 +652,12 @@
     document.getElementById('btn-menu').style.display = isChangeMode() ? 'none' : 'block';
 
     if (isChangeMode()) {
-      document.querySelector('h1').textContent = '変更先の日時をお選びください';
+      document.querySelector('h1').textContent = '変更する日時をお選びください';
       // 日時変更は、すぐには変わらず、トークに確認の画面が出る（管理者は 2026-12-26 の fix131 から、お客様は 2026-12-29 の fix137 から）
-      document.querySelector('.note').textContent = '変更先の日時の ○ をタップすると、トークに変更の確認が表示されます。';
+      // 見出しと案内の文は、2026-12-30 にユーザーの指定で直した（お客様と管理者で同じ文）
+      const note = document.querySelector('.note');
+      note.textContent = '希望する日時の「○」をタップすると、\nLINEのトーク画面に変更内容の確認が表示されます。';
+      note.style.whiteSpace = 'pre-line';  // 文の中の \n を、画面でも改行にする（スマホの幅で、言葉の途中で折り返さないように）
     }
   }
 
